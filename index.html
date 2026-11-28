@@ -21,7 +21,13 @@
   --mono: 'Courier New', monospace;
 }
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;font-size:14px;min-height:100vh;display:flex;flex-direction:column}
+body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;font-size:14px;min-height:100vh;display:flex;flex-direction:column;overflow-x:hidden}
+button,input,textarea,select{font:inherit}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,.drop-zone:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.log{contain:content;overflow-wrap:anywhere}
+@media(max-width:600px){.page{padding:14px}.card{padding:15px}.nav-btn{padding:0 13px}.drop-zone{padding:22px 14px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 /* NAV */
 nav{display:flex;background:var(--panel);border-bottom:1px solid var(--border);overflow-x:auto;flex-shrink:0}
 .nav-btn{padding:0 20px;height:var(--tab-h);border:none;background:transparent;color:var(--muted);cursor:pointer;white-space:nowrap;font-size:13px;font-weight:600;letter-spacing:.03em;border-bottom:2px solid transparent;transition:color .15s,border-color .15s}
@@ -128,7 +134,7 @@ tr:hover td{background:#111}
     <div class="home-card" onclick="showPage('catalog')">
       <div class="hc-icon">📦</div>
       <div class="hc-title">Catalog Fetch</div>
-      <div class="hc-desc">Login with a random CustomID and pull the full item catalog from any PlayFab title.</div>
+      <div class="hc-desc">Login with your chosen CustomID and pull the item catalog from a PlayFab title.</div>
     </div>
     <div class="home-card" onclick="showPage('catalogFmt')">
       <div class="hc-icon">🗂</div>
@@ -222,13 +228,18 @@ tr:hover td{background:#111}
     <div class="grid2">
       <div>
         <label>Title ID</label>
-        <input type="text" id="cfTitleId" placeholder="e.g. ABC12">
+        <input type="text" id="cfTitleId" placeholder="e.g. ABC12" autocomplete="off">
+      </div>
+      <div>
+        <label>Custom Player ID</label>
+        <input type="text" id="cfCustomId" placeholder="Enter your own CustomID (1–100 characters)" maxlength="100" autocomplete="off">
       </div>
       <div>
         <label>Catalog Version (optional)</label>
         <input type="text" id="cfCatalogVer" placeholder="leave blank for default">
       </div>
     </div>
+    <p style="color:var(--muted);font-size:12px;margin-top:8px">Uses PlayFab's public Client API. No developer secret key is needed for CustomID login or catalog reads. A new account is created only if the CustomID does not already exist.</p>
     <div class="btn-row">
       <button class="btn btn-primary" onclick="fetchCatalog()">▶ Fetch Catalog</button>
     </div>
@@ -294,7 +305,7 @@ tr:hover td{background:#111}
   </div>
   <div class="card">
     <div class="card-title">Upload to PlayFab (optional)</div>
-    <p style="color:var(--muted);font-size:12px;margin-bottom:12px">Fill these in to push the converted data directly to your title's TitleData.</p>
+    <p style="color:var(--muted);font-size:12px;margin-bottom:12px">Fill these in to push the converted data directly to your title's TitleData. Your secret key is used only for this request and is not saved by this page; use a trusted device.</p>
     <div class="grid2">
       <div>
         <label>Title ID</label>
@@ -368,12 +379,14 @@ tr:hover td{background:#111}
 
 <script>
 // ─── NAV ───────────────────────────────────────────────────────────────
+const PAGE_INDEX = {home:0,scanner:1,remover:2,catalog:3,catalogFmt:4,catalogConv:5,titledata:6,cloudscript:7};
+const PAGE_NODES = [...document.querySelectorAll('.page')];
+const NAV_NODES = [...document.querySelectorAll('.nav-btn')];
 function showPage(id) {
-  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-  document.getElementById('page-' + id).classList.add('active');
-  const idx = {'home':0,'scanner':1,'remover':2,'catalog':3,'catalogFmt':4,'catalogConv':5,'titledata':6,'cloudscript':7};
-  document.querySelectorAll('.nav-btn')[idx[id]].classList.add('active');
+  const idx = PAGE_INDEX[id];
+  if (idx === undefined || !document.getElementById('page-' + id)) return;
+  PAGE_NODES.forEach(page => page.classList.toggle('active', page.id === 'page-' + id));
+  NAV_NODES.forEach((button, i) => button.classList.toggle('active', i === idx));
 }
 
 // ─── KEYWORDS ──────────────────────────────────────────────────────────
@@ -389,32 +402,71 @@ function logLine(id, msg, cls='') {
   el.appendChild(span);
   el.scrollTop = el.scrollHeight;
 }
-function clearLog(id) { document.getElementById(id).innerHTML = ''; }
+function clearLog(id) { document.getElementById(id).replaceChildren(); }
 
-function downloadText(filename, text) {
+// Revoke temporary download URLs after the browser has started the download.
+function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], {type:'text/plain'}));
-  a.download = filename; a.click();
+  a.href = url;
+  a.download = String(filename || 'download').replace(/[\\/:*?"<>|]+/g, '_');
+  a.hidden = true;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function downloadText(filename, value) {
+  downloadBlob(filename, new Blob([value], {type:'text/plain;charset=utf-8'}));
 }
 function downloadJson(filename, obj) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], {type:'application/json'}));
-  a.download = filename; a.click();
+  downloadBlob(filename, new Blob([JSON.stringify(obj, null, 2)], {type:'application/json;charset=utf-8'}));
 }
 function downloadBinary(filename, buffer) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([buffer]));
-  a.download = filename; a.click();
+  downloadBlob(filename, new Blob([buffer], {type:'application/octet-stream'}));
 }
 async function readFileBinary(input) {
-  const f = input.files[0]; if (!f) return null;
-  return new Promise(r => { const fr = new FileReader(); fr.onload = e => r({name:f.name,buf:e.target.result}); fr.readAsArrayBuffer(f); });
+  const file = input.files && input.files[0];
+  if (!file) return null;
+  if (typeof file.arrayBuffer === 'function') {
+    return {name:file.name, buf:await file.arrayBuffer(), size:file.size};
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({name:file.name, buf:reader.result, size:file.size});
+    reader.onerror = () => reject(reader.error || new Error('Unable to read selected file.'));
+    reader.onabort = () => reject(new Error('File reading was cancelled.'));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+// Centralized API parsing: handles non-JSON responses and network errors consistently.
+async function fetchPlayFabJson(url, options = {}, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {...options, signal:controller.signal});
+    const raw = await response.text();
+    let data;
+    try { data = raw ? JSON.parse(raw) : {}; }
+    catch (_) { throw new Error(`Server returned a non-JSON response (HTTP ${response.status}).`); }
+    if (!response.ok || (data.code && data.code !== 200) || (data.status && data.status !== 'OK')) {
+      throw new Error(data.errorMessage || data.error || `Request failed (HTTP ${response.status}).`);
+    }
+    return data;
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error('Request timed out. Please try again.');
+    throw error;
+  } finally { clearTimeout(timer); }
 }
 
 // ─── DRAG & DROP helper ────────────────────────────────────────────────
 function setupDrop(dropId, inputId, labelId, onFile) {
   const zone = document.getElementById(dropId);
   const input = document.getElementById(inputId);
+  zone.setAttribute('role','button');
+  zone.setAttribute('tabindex','0');
+  zone.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } });
   zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag'); });
   zone.addEventListener('dragleave', () => zone.classList.remove('drag'));
   zone.addEventListener('drop', e => {
@@ -598,53 +650,40 @@ let catalogTitleId = '';
 
 async function fetchCatalog() {
   const titleId = document.getElementById('cfTitleId').value.trim();
+  const customId = document.getElementById('cfCustomId').value.trim();
   const catVer = document.getElementById('cfCatalogVer').value.trim();
-  if (!titleId) { alert('Enter a Title ID.'); return; }
+  if (!/^[A-Za-z0-9]{3,30}$/.test(titleId)) { alert('Enter a valid PlayFab Title ID.'); return; }
+  if (!customId || customId.length > 100) { alert('Enter a Custom Player ID (1–100 characters).'); return; }
+  const button = document.querySelector('#page-catalog .btn-primary');
+  if (button.disabled) return;
+  button.disabled = true;
   document.getElementById('cfResultCard').style.display = 'block';
   clearLog('cfLog');
   document.getElementById('cfDownloadBtn').disabled = true;
   catalogData = null;
-
-  logLine('cfLog', 'Generating random CustomID login...', 'info');
-  const customId = 'OCULUS' + Math.floor(Math.random() * 69000);
-  const loginUrl = `https://${titleId}.playfabapi.com/Client/LoginWithCustomID`;
-  let sessionTicket = '';
-
+  const headers = {'Content-Type':'application/json','X-PlayFabSDK':'PlayFabSDK/2.94.210118'};
   try {
-    const loginRes = await fetch(loginUrl, {
-      method:'POST', headers:{'Content-Type':'application/json','X-PlayFabSDK':'PlayFabSDK/2.94.210118'},
-      body: JSON.stringify({TitleId:titleId, CustomId:customId, CreateAccount:true})
+    logLine('cfLog', 'Signing in with the supplied CustomID...', 'info');
+    const loginJson = await fetchPlayFabJson(`https://${titleId}.playfabapi.com/Client/LoginWithCustomID`, {
+      method:'POST', headers, body:JSON.stringify({TitleId:titleId, CustomId:customId, CreateAccount:true})
     });
-    const loginJson = await loginRes.json();
-    if (loginJson.code !== 200 && loginJson.status !== 'OK') {
-      logLine('cfLog', 'Login failed: ' + (loginJson.errorMessage || JSON.stringify(loginJson)), 'err'); return;
-    }
-    sessionTicket = loginJson.data?.SessionTicket || '';
-    logLine('cfLog', '✅ Login OK — CustomID: ' + customId, 'ok');
-  } catch(e) {
-    logLine('cfLog', 'Login error: ' + e.message, 'err'); return;
-  }
-
-  logLine('cfLog', 'Fetching catalog...', 'info');
-  const body = catVer ? {CatalogVersion: catVer} : {};
-  try {
-    const res = await fetch(`https://${titleId}.playfabapi.com/Client/GetCatalogItems`, {
-      method:'POST', headers:{'Content-Type':'application/json','X-PlayFabSDK':'PlayFabSDK/2.94.210118','X-Authorization':sessionTicket},
-      body: JSON.stringify(body)
+    const sessionTicket = loginJson.data?.SessionTicket;
+    if (!sessionTicket) throw new Error('Login succeeded but no session ticket was returned.');
+    logLine('cfLog', 'Login successful for the supplied CustomID.', 'ok');
+    logLine('cfLog', 'Fetching catalog...', 'info');
+    const catalogJson = await fetchPlayFabJson(`https://${titleId}.playfabapi.com/Client/GetCatalogItems`, {
+      method:'POST', headers:{...headers,'X-Authorization':sessionTicket}, body:JSON.stringify(catVer ? {CatalogVersion:catVer} : {})
     });
-    const json = await res.json();
-    if (json.code !== 200 && json.status !== 'OK') {
-      logLine('cfLog', 'Catalog fetch failed: ' + (json.errorMessage || JSON.stringify(json)), 'err'); return;
-    }
-    catalogData = json.data;
+    catalogData = catalogJson.data || {};
     catalogTitleId = titleId;
-    const count = catalogData?.Catalog?.length ?? 0;
-    logLine('cfLog', `✅ Got ${count} catalog items.`, 'ok');
-    logLine('cfLog', JSON.stringify(catalogData, null, 2).substring(0, 2000) + (JSON.stringify(catalogData).length > 2000 ? '\n... (truncated, download for full)' : ''), '');
+    const preview = JSON.stringify(catalogData, null, 2);
+    const count = catalogData.Catalog?.length ?? 0;
+    logLine('cfLog', `Received ${count} catalog item(s).`, 'ok');
+    logLine('cfLog', preview.slice(0,2000) + (preview.length > 2000 ? '\n... (truncated; download for the full result)' : ''), '');
     document.getElementById('cfDownloadBtn').disabled = false;
-  } catch(e) {
-    logLine('cfLog', 'Fetch error: ' + e.message, 'err');
-  }
+  } catch(error) {
+    logLine('cfLog', 'Request failed: ' + error.message, 'err');
+  } finally { button.disabled = false; }
 }
 
 function downloadCatalog() {
@@ -689,25 +728,26 @@ function convertCatalog() {
   try { data = JSON.parse(raw); } catch(e) { logLine('convLog','Invalid JSON: '+e.message,'err'); return; }
 
   const catalogArr = Array.isArray(data) ? data : (data.Catalog || []);
-  const items = {};
-  for (const i of catalogArr) if (i.ItemId) items[i.ItemId] = i;
+  if (!Array.isArray(catalogArr)) { logLine('convLog','Catalog must contain an array of items.','err'); return; }
+  const items = new Map();
+  for (const i of catalogArr) if (i && typeof i.ItemId === 'string' && i.ItemId) items.set(i.ItemId, i);
 
-  const skipped = [];
-  for (const [id, i] of Object.entries(items)) {
+  const skipped = new Set();
+  for (const [id, i] of items) {
     const prices = i.VirtualCurrencyPrices || {};
     const bundle = i.Bundle || {};
     if (('RM' in prices && !(currency in prices)) || (!bundle.BundledItems?.length && bundle.BundledVirtualCurrencies)) {
-      skipped.push(id); delete items[id];
+      skipped.add(id); items.delete(id);
     }
   }
 
   const cat = {};
-  for (const [id, i] of Object.entries(items)) {
+  for (const [id, i] of items) {
     const e = {n: (i.DisplayName||'').trim() || id};
     const price = (i.VirtualCurrencyPrices||{})[currency];
     e.p = price !== undefined ? parseInt(price) : -1;
     const bundled = (i.Bundle||{}).BundledItems || [];
-    if (bundled.length) e.b = bundled.filter(x => !skipped.includes(x));
+    if (bundled.length) e.b = bundled.filter(x => !skipped.has(x));
     cat[id] = e;
   }
 
@@ -716,7 +756,7 @@ function convertCatalog() {
   const bytes = new TextEncoder().encode(convertedText).length;
 
   logLine('convLog', `✅ ${Object.keys(cat).length} items converted → ${bytes} bytes`, 'ok');
-  if (skipped.length) logLine('convLog', `Skipped ${skipped.length} RM/currency bundles: ${skipped.join(', ')}`, 'warn');
+  if (skipped.size) logLine('convLog', `Skipped ${skipped.size} RM/currency bundles: ${[...skipped].join(', ')}`, 'warn');
   if (bytes > 1000000) logLine('convLog', '⚠️ WARNING: Over 1MB — PlayFab may reject. Split the catalog.', 'err');
   logLine('convLog', convertedText.substring(0, 500) + (convertedText.length > 500 ? '...' : ''), '');
 }
@@ -734,14 +774,12 @@ async function uploadTitleData() {
   clearLog('convUploadLog');
   logLine('convUploadLog','Uploading...','info');
   try {
-    const res = await fetch(`https://${titleId}.playfabapi.com/Server/SetTitleData`, {
+    await fetchPlayFabJson(`https://${titleId}.playfabapi.com/Server/SetTitleData`, {
       method:'POST', headers:{'Content-Type':'application/json','X-SecretKey':secret},
       body: JSON.stringify({Key:convertedKey, Value:convertedText})
     });
-    const json = await res.json();
-    if (res.ok && (json.code===200||json.status==='OK')) logLine('convUploadLog','✅ Uploaded to key: '+convertedKey,'ok');
-    else logLine('convUploadLog','Upload failed: '+(json.errorMessage||JSON.stringify(json)),'err');
-  } catch(e) { logLine('convUploadLog','Error: '+e.message,'err'); }
+    logLine('convUploadLog','Uploaded to key: '+convertedKey,'ok');
+  } catch(e) { logLine('convUploadLog','Upload failed: '+e.message,'err'); }
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -760,19 +798,14 @@ async function fetchTitleData() {
   tdTitleId = titleId;
   logLine('tdLog','Fetching title data...','info');
   try {
-    const res = await fetch(`https://${titleId}.playfabapi.com/Server/GetTitleData`, {
-      method:'POST', headers:{'Content-Type':'application/json','X-SecretKey':secret},
-      body:JSON.stringify({})
+    const json = await fetchPlayFabJson(`https://${titleId}.playfabapi.com/Server/GetTitleData`, {
+      method:'POST', headers:{'Content-Type':'application/json','X-SecretKey':secret}, body:JSON.stringify({})
     });
-    const json = await res.json();
-    if (!res.ok || (json.code !== 200 && json.status !== 'OK')) {
-      logLine('tdLog','Failed: '+(json.errorMessage||JSON.stringify(json)),'err'); return;
-    }
     titleDataResult = json.data?.Data || json.data;
     logLine('tdLog','✅ Title data fetched.','ok');
     logLine('tdLog', JSON.stringify(titleDataResult,null,2).substring(0,3000),'');
     document.getElementById('tdDownloadBtn').disabled = false;
-  } catch(e) { logLine('tdLog','Error: '+e.message,'err'); }
+  } catch(e) { logLine('tdLog','Fetch failed: '+e.message,'err'); }
 }
 
 function downloadTitleData() {
@@ -795,14 +828,9 @@ async function fetchCloudScript() {
   cloudRevisions = null;
   logLine('csLog','Fetching CloudScript revisions...','info');
   try {
-    const res = await fetch(`https://${titleId}.playfabapi.com/Admin/GetCloudScriptRevision`, {
-      method:'POST', headers:{'Content-Type':'application/json','X-SecretKey':secret},
-      body:JSON.stringify({Revision:-1,Version:-1})
+    const json = await fetchPlayFabJson(`https://${titleId}.playfabapi.com/Admin/GetCloudScriptRevision`, {
+      method:'POST', headers:{'Content-Type':'application/json','X-SecretKey':secret}, body:JSON.stringify({Revision:-1,Version:-1})
     });
-    const json = await res.json();
-    if (!res.ok || (json.code !== 200 && json.status !== 'OK')) {
-      logLine('csLog','Failed: '+(json.errorMessage||JSON.stringify(json)),'err'); return;
-    }
     const revisions = json.data?.Revisions || (json.data ? [json.data] : []);
     cloudRevisions = revisions;
     logLine('csLog', `✅ Got ${revisions.length} revision(s).`,'ok');
@@ -826,7 +854,7 @@ async function fetchCloudScript() {
       };
       row.appendChild(allBtn);
     }
-  } catch(e) { logLine('csLog','Error: '+e.message,'err'); }
+  } catch(e) { logLine('csLog','Fetch failed: '+e.message,'err'); }
 }
 </script>
 </body>
